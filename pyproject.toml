@@ -16,7 +16,14 @@ dependencies = [
   "loguru",
   "cooler",
   "h5py",
-  "pysam"
+  "pysam",
+  "pydeseq2",
+  "pyranges",
+  "scipy",
+  "statsmodels",
+  "scikit-learn",
+  "matplotlib",
+  "seaborn"
 ]
 description = "MCCNado: Rust-based tools for use in processing Micro-Capure-C data using SeqNado"
 readme = "README.md"
