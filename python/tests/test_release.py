@@ -68,15 +68,20 @@ class TestVersionBumping:
         )
         assert result.returncode == 0, "Valid version format should work"
     
-    def test_current_version_detection(self):
+    @pytest.mark.parametrize("expected_version", ["0.1.4", "1.2.3"])
+    def test_current_version_detection(self, tmp_path, monkeypatch, expected_version):
         """Test that current version can be detected from Cargo.toml."""
         import sys
         project_root = pathlib.Path(__file__).parent.parent.parent
         sys.path.insert(0, str(project_root))
         
         import bump_version
+        (tmp_path / "Cargo.toml").write_text(
+            f'[package]\nname = "example"\nversion = "{expected_version}"\n'
+        )
+        monkeypatch.setattr(bump_version, "__file__", str(tmp_path / "bump_version.py"))
         version = bump_version.get_current_version()
-        assert version == "0.1.4", f"Expected 0.1.4, got {version}"
+        assert version == expected_version
         # Verify format
         assert isinstance(version, str)
         assert len(version.split('.')) == 3, "Version should be X.Y.Z format"

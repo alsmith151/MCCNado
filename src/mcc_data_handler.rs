@@ -307,24 +307,16 @@ impl PairsRecord {
 
     pub fn is_valid(&self, chrom1_length: usize, chrom2_length: usize) -> bool {
         // Check that the positions are within the chromosome lengths
-        if self.pos1 > chrom1_length
-            || self.pos2 > chrom2_length
-            || self.pos1 == 0
-            || self.pos2 == 0
-        {
-            return false;
-        }
-        true
+        self.pos1 <= chrom1_length && self.pos2 <= chrom2_length && self.pos1 != 0 && self.pos2 != 0
     }
 }
-
 
 fn check_bam_sorted_by_queryname(_header: &noodles::sam::Header) -> Result<()> {
     // Check if BAM is sorted by queryname (required for chunk_by grouping to work correctly)
     // The sort order is typically stored in the @HD line with SO tag
     // For now, we'll just log a warning and trust the user provided sorted data
     // A full check would require parsing the header's SO field which varies by implementation
-    log::debug!("Assuming BAM file is sorted by queryname for proper grouping.");  
+    log::debug!("Assuming BAM file is sorted by queryname for proper grouping.");
     Ok(())
 }
 
@@ -338,7 +330,6 @@ fn write_annotated_records<W>(
 ) -> Result<()>
 where
     W: noodles::sam::alignment::io::Write,
-
 {
     // Write capture reads
     for capture_read in read_group.captures() {
@@ -572,7 +563,7 @@ pub fn identify_ligation_junctions(bam_path: &str, output_directory: &str) -> Re
             for pair in pairs {
                 let handle = handles.entry(pair.viewpoint_id.clone()).or_insert_with(|| {
                     let path =
-                        Path::new(output_directory).join(format!("{}.pairs", &pair.viewpoint_id));
+                        Path::new(output_directory).join(format!("{}.pairs", pair.viewpoint_id));
                     let file = std::fs::File::create(path).expect("Could not create file");
                     std::io::BufWriter::new(file)
                 });
