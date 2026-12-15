@@ -200,7 +200,8 @@ fn get_reference_id(read: &noodles::sam::alignment::RecordBuf) -> Result<usize> 
     Ok(id)
 }
 
-/// Determines ligation junction positions while ensuring no unwrap().
+/// Determines ligation junction positions as 1-based positions of the outermost
+/// aligned bases at the junction.
 fn get_ligation_positions(
     reporter: &noodles::sam::alignment::RecordBuf,
     capture: &noodles::sam::alignment::RecordBuf,
@@ -218,8 +219,15 @@ fn get_ligation_positions(
         .ok_or_else(|| anyhow!("Missing capture alignment start"))?
         .get();
 
-    let reporter_end = reporter_start + reporter.sequence().len();
-    let capture_end = capture_start + capture.sequence().len();
+    let reporter_end = reporter
+        .alignment_end()
+        .ok_or_else(|| anyhow!("Missing reporter alignment end"))?
+        .get();
+
+    let capture_end = capture
+        .alignment_end()
+        .ok_or_else(|| anyhow!("Missing capture alignment end"))?
+        .get();
 
     match (segment, reporter_strand, capture_strand) {
         (SegmentType::Left, Strand::Positive, Strand::Positive) => {
@@ -299,24 +307,16 @@ impl PairsRecord {
 
     pub fn is_valid(&self, chrom1_length: usize, chrom2_length: usize) -> bool {
         // Check that the positions are within the chromosome lengths
-        if self.pos1 > chrom1_length
-            || self.pos2 > chrom2_length
-            || self.pos1 == 0
-            || self.pos2 == 0
-        {
-            return false;
-        }
-        true
+        self.pos1 <= chrom1_length && self.pos2 <= chrom2_length && self.pos1 != 0 && self.pos2 != 0
     }
 }
-
 
 fn check_bam_sorted_by_queryname(_header: &noodles::sam::Header) -> Result<()> {
     // Check if BAM is sorted by queryname (required for chunk_by grouping to work correctly)
     // The sort order is typically stored in the @HD line with SO tag
     // For now, we'll just log a warning and trust the user provided sorted data
     // A full check would require parsing the header's SO field which varies by implementation
-    log::debug!("Assuming BAM file is sorted by queryname for proper grouping.");  
+    log::debug!("Assuming BAM file is sorted by queryname for proper grouping.");
     Ok(())
 }
 
@@ -330,7 +330,6 @@ fn write_annotated_records<W>(
 ) -> Result<()>
 where
     W: noodles::sam::alignment::io::Write,
-
 {
     // Write capture reads
     for capture_read in read_group.captures() {
@@ -564,7 +563,7 @@ pub fn identify_ligation_junctions(bam_path: &str, output_directory: &str) -> Re
             for pair in pairs {
                 let handle = handles.entry(pair.viewpoint_id.clone()).or_insert_with(|| {
                     let path =
-                        Path::new(output_directory).join(format!("{}.pairs", &pair.viewpoint_id));
+                        Path::new(output_directory).join(format!("{}.pairs", pair.viewpoint_id));
                     let file = std::fs::File::create(path).expect("Could not create file");
                     std::io::BufWriter::new(file)
                 });
@@ -580,8 +579,142 @@ pub fn identify_ligation_junctions(bam_path: &str, output_directory: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use noodles::core::Position;
+    use noodles::sam::alignment::record::cigar::{op::Kind, Op};
+    use noodles::sam::alignment::record_buf::{Cigar, Sequence};
     use noodles::sam::header::record::value::map::ReferenceSequence;
     use std::num::NonZeroUsize;
+
+    fn make_read(
+        start: usize,
+        cigar: Vec<Op>,
+        sequence_len: usize,
+    ) -> noodles::sam::alignment::RecordBuf {
+        noodles::sam::alignment::RecordBuf::builder()
+            .set_alignment_start(Position::try_from(start).unwrap())
+            .set_cigar(Cigar::from(cigar))
+            .set_sequence(Sequence::from(vec![b'A'; sequence_len]))
+            .build()
+    }
+
+    #[test]
+    fn test_ligation_positions_for_all_segment_and_strand_combinations() {
+        let reporter = make_read(100, vec![Op::new(Kind::Match, 10)], 10);
+        let capture = make_read(200, vec![Op::new(Kind::Match, 10)], 10);
+        let cases = [
+            (
+                SegmentType::Left,
+                Strand::Positive,
+                Strand::Positive,
+                (109, 200),
+            ),
+            (
+                SegmentType::Left,
+                Strand::Negative,
+                Strand::Negative,
+                (100, 209),
+            ),
+            (
+                SegmentType::Left,
+                Strand::Positive,
+                Strand::Negative,
+                (109, 209),
+            ),
+            (
+                SegmentType::Left,
+                Strand::Negative,
+                Strand::Positive,
+                (100, 200),
+            ),
+            (
+                SegmentType::Right,
+                Strand::Positive,
+                Strand::Positive,
+                (100, 209),
+            ),
+            (
+                SegmentType::Right,
+                Strand::Negative,
+                Strand::Negative,
+                (109, 200),
+            ),
+            (
+                SegmentType::Right,
+                Strand::Positive,
+                Strand::Negative,
+                (100, 200),
+            ),
+            (
+                SegmentType::Right,
+                Strand::Negative,
+                Strand::Positive,
+                (109, 209),
+            ),
+        ];
+
+        for (segment, reporter_strand, capture_strand, expected) in cases {
+            assert_eq!(
+                get_ligation_positions(
+                    &reporter,
+                    &capture,
+                    segment,
+                    reporter_strand,
+                    capture_strand,
+                )
+                .unwrap(),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn test_ligation_positions_use_reference_span_for_clips_and_indels() {
+        let reporter = make_read(
+            101,
+            vec![
+                Op::new(Kind::SoftClip, 5),
+                Op::new(Kind::Match, 10),
+                Op::new(Kind::Insertion, 2),
+                Op::new(Kind::Match, 10),
+                Op::new(Kind::SoftClip, 3),
+            ],
+            30,
+        );
+        let capture = make_read(
+            201,
+            vec![
+                Op::new(Kind::SoftClip, 4),
+                Op::new(Kind::Match, 10),
+                Op::new(Kind::Deletion, 2),
+                Op::new(Kind::Match, 10),
+                Op::new(Kind::SoftClip, 5),
+            ],
+            29,
+        );
+
+        assert_eq!(
+            get_ligation_positions(
+                &reporter,
+                &capture,
+                SegmentType::Left,
+                Strand::Positive,
+                Strand::Positive,
+            )
+            .unwrap(),
+            (120, 201)
+        );
+        assert_eq!(
+            get_ligation_positions(
+                &reporter,
+                &capture,
+                SegmentType::Right,
+                Strand::Positive,
+                Strand::Positive,
+            )
+            .unwrap(),
+            (101, 222)
+        );
+    }
 
     #[test]
     fn test_chromosome_info_from_header() {

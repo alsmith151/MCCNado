@@ -81,6 +81,8 @@ Analyzes chromatin ligation events and generates statistics on cis/trans interac
 #### 6. Ligation Junction Identification
 Identifies and extracts ligation junction sequences from BAM files, useful for validating chromatin interactions and analyzing junction characteristics.
 
+Junction positions in `.pairs` output are 1-based positions of the outermost aligned bases at the junction. Regenerate junction outputs created by earlier releases to correct positions affected by soft clips, insertions, deletions, or the previous end-coordinate offset.
+
 ### Python API
 
 ```python
